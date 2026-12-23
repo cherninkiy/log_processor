@@ -57,14 +57,16 @@ def load_info_file(info_path: Path) -> Dict[str, str]:
         'Branch': r'^Branch:\s*(.*)$',
         'Timestamp': r'^Timestamp:\s*(.*)$',
         'Test file': r'^Test file:\s*(.*)$',
+        'OS': r'^OS:\s*(.*)$',
     }
 
-    # Сначала ищем простые поля ключ: значение
+    # Сначала ищем простые поля ключ: значение (первое вхождение — приоритет)
     for line in lines:
         for key, pattern in patterns.items():
             match = re.match(pattern, line)
             if match:
-                info[key] = match.group(1).strip()
+                if key not in info:
+                    info[key] = match.group(1).strip()
                 break
 
     # Теперь ищем секции
@@ -93,11 +95,16 @@ def load_info_file(info_path: Path) -> Dict[str, str]:
                 info['Compiler'] = line.strip()
                 break
 
-    # Определяем платформу по наличию "Windows" в System
-    system_str = info.get('System', '')
-    if 'Windows' in system_str:
+    # Определяем платформу: поле OS (windows/linux/wsl) или строка System.
+    # Внимание: у старых Windows-логов System = "OS: Microsoft Windows NT ...",
+    # поэтому WSL определяем только по явному тегу OS: wsl (его пишет run_benchmarks.sh).
+    system_str = info.get('System', '').lower()
+    os_field = info.get('OS', '').lower()
+    if os_field == 'wsl':
+        info['Platform'] = 'WSL'
+    elif 'windows' in os_field or 'windows' in system_str:
         info['Platform'] = 'Windows'
-    elif 'Linux' in system_str:
+    elif 'linux' in os_field or 'linux' in system_str:
         info['Platform'] = 'Linux'
     else:
         info['Platform'] = 'Unknown'

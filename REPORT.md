@@ -97,14 +97,32 @@ Sессионный результат (14.6 сек) завышен: бенчм�
 
 **Linux native ext4** (`~/access.log`): `BM_ReadFileRaw` = **0.50 с** ✅, `BM_ProcessFileChunked` = **8.74 с**. На быстром ext4 `BM_ProcessFileThreaded` (7.62 с) **опережает** `BM_ProcessFileChunked` (8.74 с): overhead разбивки буфера на `string_view` ощутим при отсутствии I/O-задержки. Chunked reader максимально эффективен при медленном I/O (WSL interop, HDD, сетевая ФС).
 
-### BM_ProcessFileThreadPool — **8.72 с** (step4, Windows, 16 потоков)
+### BM_ProcessFileThreadPool — step4, 2026-12-23, по 2 прогона на платформу
 
 Пул потоков вместо создания `std::thread` под каждый чанк:
 - потоки создаются один раз и переиспользуются, задачи-чанки ставятся в очередь (`std::queue` + `condition_variable`);
-- `active_tasks_` инкрементируется под `queue_mutex_` до публикации задачи, декрементируется тоже под локом — `wait_all()` не может ни зависнуть (underflow `size_t`), ни потерять пробуждение;
-- результат **8.72 с** (после фикса гонки — **8.74 с**) — немного быстрее `BM_ProcessFileChunked` (8.99 с) и `BM_ProcessFileThreaded` (9.95 с).
+- `active_tasks_` инкрементируется под `queue_mutex_` до публикации задачи, декрементируется тоже под локом — `wait_all()` не может ни зависнуть (underflow `size_t`), ни потерять пробуждение.
 
-Linux-замер для step4 отсутствует: `BM_ProcessFileChunked` на нативном ext4 даёт 8.74 с, от пула ожидается сопоставимый результат.
+Замеры (1 ГБ / 7.1М строк, 16 потоков, release; Windows — чистый прогон после перезагрузки):
+
+| Benchmark | Windows (g++ 15.2) | Linux native ext4 (g++ 13.3, Ubuntu 24.04) | WSL2, Ubuntu 22.04, ext4 в VHDX (g++ 11.4) |
+|---|---:|---:|---:|
+| BM_ProcessFile (однопоток) | 11.72–11.75 с | 7.06–7.07 с | 8.49–9.55 с |
+| BM_ReadFile (`getline`) | 3.15 с | 1.74 с | 2.84–4.07 с |
+| BM_ReadFileRaw | 0.33 с | 0.23 с | 0.58–0.66 с |
+| BM_ProcessFileThreaded (step2) | 9.16–9.18 с | **5.75–5.82 с** | 7.98–8.20 с |
+| BM_ProcessFileChunked (step3) | 8.09–8.10 с | 6.22–6.23 с | 8.65–8.73 с |
+| **BM_ProcessFileThreadPool (step4)** | **7.97–8.47 с** | 6.49–6.53 с | 9.08–9.26 с |
+| BM_ProcessFileAtomicLocal (step3, `readAllLines`) | 10.83–10.97 с | 7.17–7.26 с | 10.78–11.74 с |
+| BM_ProcessFileConcurrentTBB | 12.90–12.99 с | 7.73–7.77 с | 11.67–11.82 с |
+| BM_ParseLine / BM_Accumulate | 498–502 нс / 483–491 нс | 206–211 нс / 445–448 нс | 196–197 нс / 527–529 нс |
+
+**Выводы:**
+- **Windows:** пул — лучший результат шага (**7.97 с**), но разница с `Chunked` (8.10 с) в пределах разброса между прогонами (второй прогон пула — 8.47 с). Цель < 10 с выполнена.
+- **Linux native ext4:** пул (6.49 с) **уступает** и `Threaded` с ручными потоками (5.75 с), и `Chunked` (6.22 с). При статическом разбиении на 16 чанков накладные расходы очереди/condvar пула сопоставимы со стоимостью `clone()` 16 потоков, а выигрыша от переиспользования потоков в одном прогоне нет.
+- **WSL2 (Ubuntu 22.04, g++ 11.4, файл на ext4 внутри VHDX):** пул 9.08–9.26 с — медленнее нативного Linux (6.49 с): сказываются виртуализация I/O (`ReadFile` 2.84–4.07 с против 1.74 с), более старый g++ 11.4 и накладные расходы WSL2 VM; заметен разброс между двумя прогонами (`ReadFile` 4.07 → 2.84 с — прогрев кэша VHDX).
+- **Остаточный bottleneck на всех платформах** — последовательный merge 16 локальных `LogStats` (7.1М ключей `unordered_map`) в главном потоке. Это видно по паре `AtomicLocal` (7.17 с) vs `Threaded` (5.75 с) на Linux: одинаковый `readAllLines`, но в `Threaded` merge выполняется внутри воркеров и перекрывается с парсингом, а в `AtomicLocal` — после `join`.
+- Разница `BM_ParseLine` Windows (498 нс) vs Linux (206 нс) — ~2.4×, это цена MinGW `std::from_chars`/libstdc++ на Windows; на итоговый pipeline влияет слабее, т.к. доминируют I/O и merge.
 
 ### BM_Accumulate — ~0.5 µs/запись
 
@@ -121,7 +139,8 @@ Linux-замер для step4 отсутствует: `BM_ProcessFileChunked` н
 | Последовательное чтение в `vector<string>` (~7М аллокаций) | ~3.4 с (Windows) / ~26.5 с (WSL `/mnt/`) | **step3** (`readRawBuffer` + `getLineViews`) ✅ |
 | Merge `unordered_map` под мьютексом | lock contention при финальном merge (step2) | step3: thread-local + merge после join |
 | False sharing в per-thread структурах | cache line bouncing при прямой записи в сос. слоты | step3: `alignas(64) ThreadSlot` |
-| `std::thread` создаётся на каждый файл | малые накладные расходы, latency запуска | step4: постоянный thread pool ✅ (8.72 с) |
+| `std::thread` создаётся на каждый файл | малые накладные расходы, latency запуска | step4: постоянный thread pool — на Windows 7.97 с ✅, на Linux выигрыша нет (6.49 с против 5.75 с) |
+| Последовательный merge 16 локальных `LogStats` (7.1М ключей) | ~1.4 с на Linux, ~1.7 с на Windows (`AtomicLocal` vs `Threaded`) | не устранён; кандидат на step5+ (параллельный merge / шардированные map) |
 
 ---
 
@@ -133,5 +152,5 @@ Linux-замер для step4 отсутствует: `BM_ProcessFileChunked` н
 | step1-sequential | ручной парсер, 1 поток | **13.5 сек** |
 | step2-thread-manual | `std::thread` + mutex merge, 16 потоков | **9.95 сек** |
 | step3-atomic-fixes | thread-local слоты + `alignas(64)` + chunked reader | **9.0 с** (Windows) / **7.62 с** (Linux ext4) ✅ |
-| step4-threadpool | `ThreadPool` + `parallel_for_pool`, те же слоты и chunked reader | **8.72 с** (Windows) ✅ |
+| step4-threadpool | `ThreadPool` + `parallel_for_pool`, те же слоты и chunked reader | **7.97–8.47 с** (Windows) / **6.49–6.53 с** (Linux ext4) / 9.08–9.26 с (WSL2 ext4) |
 | step5+ | par STL / корутины | — (не реализовано) |

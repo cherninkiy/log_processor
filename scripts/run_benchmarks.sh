@@ -39,11 +39,13 @@ if [ ! -f "$TEST_FILE" ]; then
     exit 1
 fi
 
-# WSL: файл на /mnt/ читается через interop-слой WSL↔NTFS — I/O-цифры будут завышены
-case "$TEST_FILE" in
+# WSL: файл на /mnt/ читается через interop-слой WSL↔NTFS — I/O-цифры будут завышены.
+# Путь может быть относительным (./data/access.log) — поэтому резолвим его.
+RESOLVED_TEST_FILE=$(readlink -f "$TEST_FILE" 2>/dev/null || echo "$TEST_FILE")
+case "$RESOLVED_TEST_FILE" in
     /mnt/*)
         if [ "$OS_TAG" = "wsl" ]; then
-            echo "⚠️  WSL: test file '$TEST_FILE' is on /mnt/ (Windows NTFS via WSL interop)."
+            echo "⚠️  WSL: test file '$TEST_FILE' resolves to '$RESOLVED_TEST_FILE' (Windows NTFS via WSL interop)."
             echo "    Numbers will be I/O-bound. For representative results copy it to ext4:"
             echo "    cp \"$TEST_FILE\" ~/access.log && ./scripts/run_benchmarks.sh --test-file=\$HOME/access.log"
         fi
