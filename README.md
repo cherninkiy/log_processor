@@ -232,6 +232,7 @@ Baseline на 1 ГБ (7.1М строк, Windows, однопоток): **13.5 с�
 Особенности реализации:
 - `common/scheduler.h`: `parallel_for_par<Worker>(total, n_threads, worker)` — строит `vector<Chunk>` со статическим разбиением (как в `parallel_for_indexed`), затем `std::for_each(std::execution::par, ...)`; интерфейс совместим с `parallel_for_indexed` / `parallel_for_pool`
 - бэкенд PSTL — Intel TBB: CMake линкует `TBB::tbb` и определяет `HAVE_TBB` для `log_processor`, тестов и бенчмарка; если TBB не найден, `parallel_for_par` деградирует до `parallel_for_indexed` (`std::thread`), и сборка остаётся рабочей
+- под ThreadSanitizer (`-DUSE_TSAN=ON`) TBB принудительно отключается (`TBB_FOUND FALSE` в корневом `CMakeLists.txt`): TBB не инструментирован под TSan и его внутренности (`tbb::detail::d1::start_for`, `check_being_stolen`) дают ложные data race, из-за которых падал CI-job `tsan` на `test_par_stl`; в TSAN-сборке используется fallback `parallel_for_indexed` (`std::thread`), который TSan видит корректно
 - `main.cpp`: `parallel_for_pool` заменён на `parallel_for_par`; `ThreadPool` из `main.cpp` убран (остаётся в `common/thread_pool.h` для шага 4 и тестов)
 - `tests/test_par_stl.cpp`: 7 тестов — par = sequential (4/1/8 потоков), пустой вход, 0 потоков, чанки не пересекаются и покрывают весь диапазон, подсчёт ошибок парсинга
 - `benchmarks/benchmark.cpp`: добавлен `BM_ProcessFileParStl`
