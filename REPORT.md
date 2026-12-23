@@ -124,14 +124,27 @@ Sессионный результат (14.6 сек) завышен: бенчм�
 - **Остаточный bottleneck на всех платформах** — последовательный merge 16 локальных `LogStats` (7.1М ключей `unordered_map`) в главном потоке. Это видно по паре `AtomicLocal` (7.17 с) vs `Threaded` (5.75 с) на Linux: одинаковый `readAllLines`, но в `Threaded` merge выполняется внутри воркеров и перекрывается с парсингом, а в `AtomicLocal` — после `join`.
 - Разница `BM_ParseLine` Windows (498 нс) vs Linux (206 нс) — ~2.4×, это цена MinGW `std::from_chars`/libstdc++ на Windows; на итоговый pipeline влияет слабее, т.к. доминируют I/O и merge.
 
-### BM_ProcessFileParStl — step5 (предварительно, Windows, 2026-12-23)
+### BM_ProcessFileParStl — step5, 2026-12-23, по 2 прогона на платформу
 
 `std::for_each(std::execution::par, ...)` по вектору чанков (бэкенд Intel TBB); схема слотов `alignas(64)` и chunked reader те же, что в step4. В `main.cpp` ручное управление потоками убрано полностью.
 
-Предварительный замер в одной сессии с `Chunked` и `ThreadPool` (1 ГБ, Windows, 16 потоков):
-- `BM_ProcessFileParStl` = **7.78 с** против `BM_ProcessFileChunked` 7.63 с и `BM_ProcessFileThreadPool` 7.84 с
-- Производительность на уровне step3/step4; выигрыш шага — компактность кода, а не скорость (накладные расходы планировщика TBB в пределах шума)
-- Полные замеры Windows / Linux / WSL — после запуска `scripts/run_benchmarks.*`
+| Benchmark | Windows (g++ 15.2) | Linux native ext4 (g++ 13.3, Ubuntu 24.04) | WSL2, Ubuntu 22.04, ext4 в VHDX (g++ 11.4) |
+|---|---:|---:|---:|
+| BM_ProcessFile (однопоток) | 11.48–11.53 с | 7.03–7.04 с | 8.79–9.28 с |
+| BM_ReadFile (`getline`) | 3.11–3.12 с | 1.82–1.83 с | 2.90–4.20 с |
+| BM_ReadFileRaw | 0.33 с | 0.23 с | 0.57–0.58 с |
+| BM_ProcessFileThreaded (step2) | 9.12–9.16 с | **5.81–5.84 с** | 7.91–8.10 с |
+| BM_ProcessFileChunked (step3) | 7.94–8.02 с | 6.24–6.27 с | 8.43–8.54 с |
+| BM_ProcessFileThreadPool (step4) | 7.97–8.00 с | 6.52–6.59 с | 8.69–8.74 с |
+| **BM_ProcessFileParStl (step5)** | 8.06–8.16 с | 6.48–6.52 с | 8.83–9.06 с |
+| BM_ProcessFileAtomicLocal | 10.85–10.90 с | 7.19–7.23 с | 11.04–11.86 с |
+| BM_ProcessFileConcurrentTBB | 12.79–12.86 с | 7.74–7.76 с | 11.49–11.94 с |
+| BM_ParseLine / BM_Accumulate | 414–419 нс / 486–487 нс | 198–205 нс / 435–440 нс | 203–206 нс / 545–549 нс |
+
+**Выводы:**
+- `ParStl` ≈ `ThreadPool` на всех платформах (разница 0.0–0.2 с — в пределах шума), на ~0.1–0.4 с медленнее `Chunked` и на ~12% медленнее `Threaded` (Linux 5.81 с vs 6.48 с).
+- Эффект шага — **компактность кода** (в `main.cpp` нет ручного управления потоками), а не производительность: планировщик TBB добавляет свои накладные расходы на диспетчеризацию 16 чанков.
+- Цель < 10 с выполнена на всех платформах; повторяемость Linux/Windows < 1.5% между прогонами, WSL — `ReadFile` 4.20 → 2.90 с (прогрев VHDX-кэша).
 
 ### BM_Accumulate — ~0.5 µs/запись
 
@@ -162,5 +175,5 @@ Sессионный результат (14.6 сек) завышен: бенчм�
 | step2-thread-manual | `std::thread` + mutex merge, 16 потоков | **9.95 сек** |
 | step3-atomic-fixes | thread-local слоты + `alignas(64)` + chunked reader | **9.0 с** (Windows) / **7.62 с** (Linux ext4) ✅ |
 | step4-threadpool | `ThreadPool` + `parallel_for_pool`, те же слоты и chunked reader | **7.97–8.47 с** (Windows) / **6.49–6.53 с** (Linux ext4) / 9.08–9.26 с (WSL2 ext4) |
-| step5-par-stl | `std::for_each(std::execution::par, ...)` (бэкенд TBB) | **7.78 с** (Windows, предв.; на уровне step3/step4) |
+| step5-par-stl | `std::for_each(std::execution::par, ...)` (бэкенд TBB) | **8.06–8.16 с** (Windows) / **6.48–6.52 с** (Linux ext4) / 8.83–9.06 с (WSL2 ext4) |
 | step6+ | корутины C++20 | — (не реализовано) |

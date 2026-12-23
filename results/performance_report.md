@@ -1,6 +1,6 @@
 # Performance Report
 
-Generated: 2026-12-23 22:13 UTC
+Generated: 2026-12-23 23:11 UTC
 
 ## Branch: main
 
@@ -504,6 +504,152 @@ Generated: 2026-12-23 22:13 UTC
 
 ---
 
+## Branch: step5-par-stl
+
+### 2026-12-23 23:07:26 (Windows)
+
+| Benchmark | real time | cpu time |
+|-----------|-----------|----------|
+| BM_ParseLine | 414.35 ns | 414.34 ns |
+| BM_Accumulate | 485.94 ns | 478.52 ns |
+| BM_ProcessFile/iterations:1/real_time | 11532.88 ms | 11531.25 ms |
+| BM_ReadFile/iterations:1/real_time | 3119.52 ms | 3109.38 ms |
+| BM_ProcessFileThreaded/iterations:1/real_time | 9162.71 ms | 4343.75 ms |
+| BM_ProcessFileAtomicLocal/iterations:1/real_time | 10897.83 ms | 10187.50 ms |
+| BM_ProcessFileConcurrentTBB/iterations:1/real_time | 12860.42 ms | 11718.75 ms |
+| BM_ReadFileRaw/iterations:1/real_time | 330.79 ms | 328.12 ms |
+| BM_ProcessFileChunked/iterations:1/real_time | 8015.04 ms | 7343.75 ms |
+| BM_ProcessFileThreadPool/iterations:1/real_time | 7974.43 ms | 7281.25 ms |
+| BM_ProcessFileParStl/iterations:1/real_time | 8157.26 ms | 8031.25 ms |
+
+**Context**  
+- CPUs: 16 @ 2895 MHz
+- Build type: release
+- Compiler: g++.exe (Rev8, Built by MSYS2 project) 15.2.0
+- Git commit: 0a86ad8e14985f129acb9edf7dbb06f011269257
+
+---
+
+### 2026-12-23 23:05:22 (Windows)
+
+| Benchmark | real time | cpu time |
+|-----------|-----------|----------|
+| BM_ParseLine | 418.77 ns | 414.34 ns |
+| BM_Accumulate | 486.59 ns | 488.28 ns |
+| BM_ProcessFile/iterations:1/real_time | 11482.70 ms | 11468.75 ms |
+| BM_ReadFile/iterations:1/real_time | 3108.96 ms | 3109.38 ms |
+| BM_ProcessFileThreaded/iterations:1/real_time | 9121.11 ms | 4328.12 ms |
+| BM_ProcessFileAtomicLocal/iterations:1/real_time | 10848.96 ms | 10125.00 ms |
+| BM_ProcessFileConcurrentTBB/iterations:1/real_time | 12789.20 ms | 11687.50 ms |
+| BM_ReadFileRaw/iterations:1/real_time | 325.80 ms | 328.12 ms |
+| BM_ProcessFileChunked/iterations:1/real_time | 7936.42 ms | 7265.62 ms |
+| BM_ProcessFileThreadPool/iterations:1/real_time | 7998.49 ms | 7312.50 ms |
+| BM_ProcessFileParStl/iterations:1/real_time | 8058.57 ms | 8015.62 ms |
+
+**Context**  
+- CPUs: 16 @ 2895 MHz
+- Build type: release
+- Compiler: g++.exe (Rev8, Built by MSYS2 project) 15.2.0
+- Git commit: 0a86ad8e14985f129acb9edf7dbb06f011269257
+
+---
+
+### 2026-12-23 22:56:25 (WSL)
+
+| Benchmark | real time | cpu time |
+|-----------|-----------|----------|
+| BM_ParseLine | 205.83 ns | 205.83 ns |
+| BM_Accumulate | 545.07 ns | 545.06 ns |
+| BM_ProcessFile/iterations:1/real_time | 9282.13 ms | 9281.80 ms |
+| BM_ReadFile/iterations:1/real_time | 2900.70 ms | 2721.98 ms |
+| BM_ProcessFileThreaded/iterations:1/real_time | 7906.36 ms | 1890.52 ms |
+| BM_ProcessFileAtomicLocal/iterations:1/real_time | 11858.37 ms | 10349.85 ms |
+| BM_ProcessFileConcurrentTBB/iterations:1/real_time | 11940.14 ms | 10335.27 ms |
+| BM_ReadFileRaw/iterations:1/real_time | 577.63 ms | 505.11 ms |
+| BM_ProcessFileChunked/iterations:1/real_time | 8537.55 ms | 7949.55 ms |
+| BM_ProcessFileThreadPool/iterations:1/real_time | 8691.76 ms | 8127.49 ms |
+| BM_ProcessFileParStl/iterations:1/real_time | 8833.87 ms | 8814.58 ms |
+
+**Context**  
+- CPUs: 16 @ 2895 MHz
+- Build type: release
+- Compiler: g++ (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0
+- Git commit: 0a86ad8e14985f129acb9edf7dbb06f011269257
+
+---
+
+### 2026-12-23 22:53:33 (WSL)
+
+| Benchmark | real time | cpu time |
+|-----------|-----------|----------|
+| BM_ParseLine | 203.39 ns | 203.98 ns |
+| BM_Accumulate | 549.32 ns | 548.96 ns |
+| BM_ProcessFile/iterations:1/real_time | 8792.84 ms | 8795.63 ms |
+| BM_ReadFile/iterations:1/real_time | 4197.90 ms | 3535.14 ms |
+| BM_ProcessFileThreaded/iterations:1/real_time | 8098.33 ms | 1916.47 ms |
+| BM_ProcessFileAtomicLocal/iterations:1/real_time | 11040.32 ms | 9588.53 ms |
+| BM_ProcessFileConcurrentTBB/iterations:1/real_time | 11487.26 ms | 9861.80 ms |
+| BM_ReadFileRaw/iterations:1/real_time | 573.14 ms | 509.02 ms |
+| BM_ProcessFileChunked/iterations:1/real_time | 8424.87 ms | 7885.58 ms |
+| BM_ProcessFileThreadPool/iterations:1/real_time | 8736.34 ms | 8202.94 ms |
+| BM_ProcessFileParStl/iterations:1/real_time | 9061.19 ms | 9046.39 ms |
+
+**Context**  
+- CPUs: 16 @ 2895 MHz
+- Build type: release
+- Compiler: g++ (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0
+- Git commit: 0a86ad8e14985f129acb9edf7dbb06f011269257
+
+---
+
+### 2026-12-23 22:44:39 (Linux)
+
+| Benchmark | real time | cpu time |
+|-----------|-----------|----------|
+| BM_ParseLine | 204.68 ns | 204.62 ns |
+| BM_Accumulate | 434.86 ns | 434.80 ns |
+| BM_ProcessFile/iterations:1/real_time | 7032.68 ms | 7031.65 ms |
+| BM_ReadFile/iterations:1/real_time | 1826.41 ms | 1826.15 ms |
+| BM_ProcessFileThreaded/iterations:1/real_time | 5838.31 ms | 1481.00 ms |
+| BM_ProcessFileAtomicLocal/iterations:1/real_time | 7186.77 ms | 6557.94 ms |
+| BM_ProcessFileConcurrentTBB/iterations:1/real_time | 7743.42 ms | 6638.00 ms |
+| BM_ReadFileRaw/iterations:1/real_time | 227.72 ms | 227.66 ms |
+| BM_ProcessFileChunked/iterations:1/real_time | 6274.17 ms | 5775.41 ms |
+| BM_ProcessFileThreadPool/iterations:1/real_time | 6587.88 ms | 6070.66 ms |
+| BM_ProcessFileParStl/iterations:1/real_time | 6524.28 ms | 6487.31 ms |
+
+**Context**  
+- CPUs: 16 @ 2900 MHz
+- Build type: release
+- Compiler: g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+- Git commit: 0a86ad8e14985f129acb9edf7dbb06f011269257
+
+---
+
+### 2026-12-23 22:42:51 (Linux)
+
+| Benchmark | real time | cpu time |
+|-----------|-----------|----------|
+| BM_ParseLine | 198.26 ns | 198.23 ns |
+| BM_Accumulate | 439.74 ns | 439.68 ns |
+| BM_ProcessFile/iterations:1/real_time | 7040.92 ms | 7039.99 ms |
+| BM_ReadFile/iterations:1/real_time | 1823.99 ms | 1823.59 ms |
+| BM_ProcessFileThreaded/iterations:1/real_time | 5814.11 ms | 1486.65 ms |
+| BM_ProcessFileAtomicLocal/iterations:1/real_time | 7233.37 ms | 6600.28 ms |
+| BM_ProcessFileConcurrentTBB/iterations:1/real_time | 7760.77 ms | 6669.22 ms |
+| BM_ReadFileRaw/iterations:1/real_time | 228.05 ms | 228.00 ms |
+| BM_ProcessFileChunked/iterations:1/real_time | 6239.88 ms | 5742.62 ms |
+| BM_ProcessFileThreadPool/iterations:1/real_time | 6519.88 ms | 6018.84 ms |
+| BM_ProcessFileParStl/iterations:1/real_time | 6479.48 ms | 6450.36 ms |
+
+**Context**  
+- CPUs: 16 @ 2900 MHz
+- Build type: release
+- Compiler: g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+- Git commit: 0a86ad8e14985f129acb9edf7dbb06f011269257
+
+---
+
 ## Summary (latest runs)
 
 | Branch | Platform | Date | Benchmark | real time |
@@ -540,3 +686,14 @@ Generated: 2026-12-23 22:13 UTC
 | step4-threadpool | Windows | 2026-12-23 | BM_ReadFileRaw/iterations:1/real_time | 335.73 ms |
 | step4-threadpool | Windows | 2026-12-23 | BM_ProcessFileChunked/iterations:1/real_time | 8098.24 ms |
 | step4-threadpool | Windows | 2026-12-23 | BM_ProcessFileThreadPool/iterations:1/real_time | 8468.19 ms |
+| step5-par-stl | Windows | 2026-12-23 | BM_ParseLine | 414.35 ns |
+| step5-par-stl | Windows | 2026-12-23 | BM_Accumulate | 485.94 ns |
+| step5-par-stl | Windows | 2026-12-23 | BM_ProcessFile/iterations:1/real_time | 11532.88 ms |
+| step5-par-stl | Windows | 2026-12-23 | BM_ReadFile/iterations:1/real_time | 3119.52 ms |
+| step5-par-stl | Windows | 2026-12-23 | BM_ProcessFileThreaded/iterations:1/real_time | 9162.71 ms |
+| step5-par-stl | Windows | 2026-12-23 | BM_ProcessFileAtomicLocal/iterations:1/real_time | 10897.83 ms |
+| step5-par-stl | Windows | 2026-12-23 | BM_ProcessFileConcurrentTBB/iterations:1/real_time | 12860.42 ms |
+| step5-par-stl | Windows | 2026-12-23 | BM_ReadFileRaw/iterations:1/real_time | 330.79 ms |
+| step5-par-stl | Windows | 2026-12-23 | BM_ProcessFileChunked/iterations:1/real_time | 8015.04 ms |
+| step5-par-stl | Windows | 2026-12-23 | BM_ProcessFileThreadPool/iterations:1/real_time | 7974.43 ms |
+| step5-par-stl | Windows | 2026-12-23 | BM_ProcessFileParStl/iterations:1/real_time | 8157.26 ms |

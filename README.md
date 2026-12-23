@@ -145,7 +145,7 @@ Throughput:       137 MB/s
 | `step2-thread-manual` | `std::thread` + `std::mutex` для агрегации | **9.95 сек** (16 потоков, Windows) — ускорение **1.35×** vs step1 |
 | `step3-atomic-fixes` | `alignas(64)` thread-local слоты, merge без mutex после join; chunked reader (`readRawBuffer` + `getLineViews`) | **9.0 с** (Windows, 16 потоков) — bottleneck устранён ✅ |
 | `step4-threadpool` | Пул потоков, очередь задач-чанков | **7.97–8.47 с** (Windows, 16 потоков); на Linux пул уступает ручным потокам (6.49 vs 5.75 с) |
-| `step5-par-stl` | `std::for_each(std::execution::par, ...)` | **7.78 с** (Windows, предв.) — на уровне step3/step4, выигрыш в компактности кода |
+| `step5-par-stl` | `std::for_each(std::execution::par, ...)` | **8.06–8.16 с** (Windows) / 6.48–6.52 с (Linux) — на уровне step4, выигрыш в компактности кода |
 | `step6-coroutines-io` | Корутины C++20, ленивое чтение чанков | Совмещение I/O и обработки, демонстрация корутин |
 | `main` | Оптимальная комбинация всех техник | Цель: < 10 сек |
 
@@ -236,10 +236,24 @@ Baseline на 1 ГБ (7.1М строк, Windows, однопоток): **13.5 с�
 - `tests/test_par_stl.cpp`: 7 тестов — par = sequential (4/1/8 потоков), пустой вход, 0 потоков, чанки не пересекаются и покрывают весь диапазон, подсчёт ошибок парсинга
 - `benchmarks/benchmark.cpp`: добавлен `BM_ProcessFileParStl`
 
-**Предварительный замер (1 ГБ, Windows, 16 потоков, одна сессия с Chunked и ThreadPool):**
-- `BM_ProcessFileParStl` = **7.78 с** — на уровне `BM_ProcessFileChunked` (7.63 с) и `BM_ProcessFileThreadPool` (7.84 с)
-- Эффект шага — **упрощение кода**, а не ускорение: накладные расходы планировщика TBB в пределах шума (~0.1–0.2 с)
-- Полные замеры по платформам (Windows / Linux / WSL) — после запуска `scripts/run_benchmarks.*`
+**Результаты (1 ГБ / 7.1М строк, 16 потоков, release, 2026-12-23, по 2 прогона на платформу):**
+
+| Benchmark | Windows (g++ 15.2) | Linux native ext4 (g++ 13.3) | WSL2, Ubuntu 22.04, ext4 в VHDX (g++ 11.4) |
+|---|---:|---:|---:|
+| BM_ProcessFile (однопоток) | 11.48–11.53 с | 7.03–7.04 с | 8.79–9.28 с |
+| BM_ReadFile (`getline`) | 3.11–3.12 с | 1.82–1.83 с | 2.90–4.20 с |
+| BM_ReadFileRaw | 0.33 с | 0.23 с | 0.57–0.58 с |
+| BM_ProcessFileThreaded (step2) | 9.12–9.16 с | **5.81–5.84 с** | 7.91–8.10 с |
+| BM_ProcessFileChunked (step3) | 7.94–8.02 с | 6.24–6.27 с | 8.43–8.54 с |
+| BM_ProcessFileThreadPool (step4) | 7.97–8.00 с | 6.52–6.59 с | 8.69–8.74 с |
+| **BM_ProcessFileParStl (step5)** | 8.06–8.16 с | 6.48–6.52 с | 8.83–9.06 с |
+| BM_ParseLine / BM_Accumulate | 414–419 нс / 486–487 нс | 198–205 нс / 435–440 нс | 203–206 нс / 545–549 нс |
+
+Выводы:
+- `BM_ProcessFileParStl` ≈ `BM_ProcessFileThreadPool` на всех платформах (разница 0.0–0.2 с, в пределах шума), но на ~0.1–0.4 с медленнее `Chunked` и на ~12% медленнее `Threaded` (Linux).
+- Эффект шага — **компактность кода** (в `main.cpp` нет ни пула, ни `std::thread`), а не скорость: планировщик TBB добавляет собственные накладные расходы.
+- Цель < 10 с выполнена на всех платформах.
+- Повторяемость: Linux и Windows — разброс между прогонами < 1.5%; WSL — `ReadFile` 4.20 → 2.90 с (прогрев VHDX-кэша).
 
 ### Шаг 6 — `step6-coroutines-io`
 Вводим **корутину-генератор** `Generator<Chunk>`, которая ленивo читает файл чанками и `co_yield`-ит их в цикл обработки. Это позволяет совместить I/O и парсинг: пока один поток парсит предыдущий чанк, корутина уже читает следующий. Демонстрирует применение `co_yield`, `promise_type`, `suspend_always`.
