@@ -49,11 +49,18 @@ if (-not (Test-Path $benchmarkExe)) {
         exit 1
     }
     Write-Host "⚠️  Benchmark executable not found. Building..." -ForegroundColor Yellow
-    & .\build-windows.ps1 -Config Release -NoTests -NoBenchmarks
+    # ВАЖНО: бенчмарки обязательны (-NoBenchmarks отключил бы log_benchmark)
+    & .\build-windows.ps1 -Config Release -NoTests
     if ($LASTEXITCODE -ne 0) {
         Write-Host "❌ Build failed." -ForegroundColor Red
         exit $LASTEXITCODE
     }
+}
+
+# Грязное рабочее дерево: в info.txt попадёт HEAD, а замер будет сделан на незакоммиченном коде
+$dirty = git status --porcelain 2>$null
+if ($dirty) {
+    Write-Host "⚠️  Working tree is dirty: results will be attributed to HEAD ($(git rev-parse --short HEAD)), but measured on uncommitted changes." -ForegroundColor Yellow
 }
 
 # Сохраняем информацию о системе

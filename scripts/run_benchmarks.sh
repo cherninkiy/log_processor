@@ -27,17 +27,41 @@ done
 TEST_FILE="${TEST_FILE:-${TEST_LOG_FILE:-data/access.log}}"
 
 OS_TAG=$(uname -s | tr '[:upper:]' '[:lower:]')
+
+# WSL: отдельный тег в имени файла, чтобы не путать с нативным Linux
+if [ "$OS_TAG" = "linux" ] && grep -qi microsoft /proc/version 2>/dev/null; then
+    OS_TAG="wsl"
+fi
+
 FILENAME="${TIMESTAMP}_${OS_TAG}_${BUILD_TYPE}"
 if [ ! -f "$TEST_FILE" ]; then
     echo "❌ Test file $TEST_FILE not found. Run generate_logs.py first."
     exit 1
 fi
 
+# WSL: файл на /mnt/ читается через interop-слой WSL↔NTFS — I/O-цифры будут завышены
+case "$TEST_FILE" in
+    /mnt/*)
+        if [ "$OS_TAG" = "wsl" ]; then
+            echo "⚠️  WSL: test file '$TEST_FILE' is on /mnt/ (Windows NTFS via WSL interop)."
+            echo "    Numbers will be I/O-bound. For representative results copy it to ext4:"
+            echo "    cp \"$TEST_FILE\" ~/access.log && ./scripts/run_benchmarks.sh --test-file=\$HOME/access.log"
+        fi
+        ;;
+esac
+
+# Грязное рабочее дерево: в info.txt попадёт HEAD, а замер будет сделан на незакоммиченном коде
+if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+    echo "⚠️  Working tree is dirty: results will be attributed to HEAD ($(git rev-parse --short HEAD)),"
+    echo "    but measured on uncommitted changes."
+fi
+
 # Проверяем, собран ли проект
 BENCHMARK_EXE="./build/linux/benchmarks/log_benchmark"
 if [ ! -f "$BENCHMARK_EXE" ]; then
     echo "⚠️  Benchmark executable not found. Building..."
-    ./build-linux.sh Release --no-tests --no-benchmarks
+    # ВАЖНО: бенчмарки обязательны (--no-benchmarks здесь отключил бы log_benchmark)
+    ./build-linux.sh Release --no-tests
 fi
 
 # Сохраняем информацию о системе
