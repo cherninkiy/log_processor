@@ -322,6 +322,46 @@ static void BM_ProcessFileThreadPool(benchmark::State& state) {
 }
 BENCHMARK(BM_ProcessFileThreadPool)->Iterations(1)->UseRealTime();
 
+// -----------------------------------------------------------------------------
+// Бенчмарк: обработка через параллельные алгоритмы STL (step5)
+// readRawBuffer()  — одно большое чтение
+// getLineViews()   — zero-copy сплит
+// parallel_for_par — std::for_each(std::execution::par, ...) по чанкам
+//                    (бэкенд Intel TBB; при отсутствии TBB — fallback на std::thread)
+// ThreadSlot+alignas(64) — false sharing устранён
+// -----------------------------------------------------------------------------
+static void BM_ProcessFileParStl(benchmark::State& state) {
+    const size_t n_threads = static_cast<size_t>(std::thread::hardware_concurrency());
+
+    struct alignas(64) ThreadSlot { LogStats stats; };
+
+    for (auto _ : state) {
+        LogReader reader(g_test_file);
+        auto buf   = reader.readRawBuffer();
+        auto lines = LogReader::getLineViews(buf);
+
+        std::vector<ThreadSlot> slots(n_threads);
+
+        parallel_for_par(lines.size(), n_threads, [&](size_t start, size_t end, size_t tid) {
+            LogStats& local = slots[tid].stats;
+            for (size_t i = start; i < end; ++i) {
+                local.total_lines++;
+                if (auto entry = parse_log_line(lines[i])) {
+                    local.parsed_ok++;
+                    accumulate(local, *entry);
+                } else {
+                    local.parse_errors++;
+                }
+            }
+        });
+
+        LogStats global_stats;
+        for (auto& slot : slots) global_stats.merge(slot.stats);
+        benchmark::DoNotOptimize(global_stats);
+    }
+}
+BENCHMARK(BM_ProcessFileParStl)->Iterations(1)->UseRealTime();
+
 // Кастомный main: извлекает --test_file=<path> из argv до передачи оставшихся
 // аргументов в Google Benchmark. Это позволяет запускать бенчмарк как:
 //   log_benchmark --test_file=data/access.log --benchmark_filter=BM_ProcessFile

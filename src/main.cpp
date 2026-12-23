@@ -9,7 +9,6 @@
 #include "analyzer/analyzer.h"
 #include "common/scheduler.h"
 #include "common/stats.h"
-#include "common/thread_pool.h"
 #include "common/timer.h"
 
 // Слот для статистики одного потока, выровненный по границе кэш-линии (64 байта).
@@ -56,29 +55,23 @@ int main(int argc, char* argv[]) {
     const auto lines = LogReader::getLineViews(buf);
     const size_t total = lines.size();
 
-    // Шаг 2 (step4): параллельный парсинг через ThreadPool.
-    // Потоки не создаются заново — переиспользуются из пула.
+    // Шаг 2 (step5): параллельный парсинг через параллельный алгоритм STL —
+    // std::for_each(std::execution::par, ...) по чанкам (см. parallel_for_par).
+    // Ручное управление потоками/пулом больше не требуется.
     // Каждый поток пишет в свой slot[tid] без мьютекса (shared-nothing).
     std::vector<ThreadSlot> slots(n_threads);
-    {
-        ThreadPool pool(n_threads);
-
-        // Используем parallel_for_pool — статическое разбиение через пул.
-        parallel_for_pool(pool, total, n_threads, [&](size_t start, size_t end, size_t tid) {
-            LogStats& local = slots[tid].stats;
-            for (size_t i = start; i < end; ++i) {
-                local.total_lines++;
-                if (auto entry = parse_log_line(lines[i])) {
-                    local.parsed_ok++;
-                    accumulate(local, *entry);
-                } else {
-                    local.parse_errors++;
-                }
+    parallel_for_par(total, n_threads, [&](size_t start, size_t end, size_t tid) {
+        LogStats& local = slots[tid].stats;
+        for (size_t i = start; i < end; ++i) {
+            local.total_lines++;
+            if (auto entry = parse_log_line(lines[i])) {
+                local.parsed_ok++;
+                accumulate(local, *entry);
+            } else {
+                local.parse_errors++;
             }
-        });
-        // pool.wait_all() вызывается внутри parallel_for_pool.
-        // При выходе из блока ~ThreadPool() join'ит потоки.
-    }
+        }
+    });
 
     // Шаг 3: слияние выполняется главным потоком после завершения всех задач.
     // N-1 операций merge без конкуренции вместо N последовательных lock+merge.

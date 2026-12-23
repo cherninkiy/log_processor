@@ -43,7 +43,7 @@ log_processor/
 │   └── common/
 │       ├── stats.h           # LogStats — структура агрегированной статистики
 │       ├── stats.cpp
-│       ├── scheduler.h       # parallel_for / parallel_for_indexed / parallel_for_pool
+│       ├── scheduler.h       # parallel_for / parallel_for_indexed / parallel_for_pool / parallel_for_par
 │       ├── thread_pool.h     # ThreadPool — постоянный пул потоков (step4+)
 │       ├── concurrent_stats.h # TBB concurrent_hash_map вариант (для сравнения)
 │       └── timer.h           # RAII-таймер
@@ -55,7 +55,8 @@ log_processor/
 │   ├── test_stats.cpp
 │   ├── test_threading.cpp    # Параллельная корректность (step2+)
 │   ├── test_atomics.cpp      # thread-local слоты, false sharing, merge (step3+)
-│   └── test_threadpool.cpp   # ThreadPool и parallel_for_pool (step4+)
+│   ├── test_threadpool.cpp   # ThreadPool и parallel_for_pool (step4+)
+│   └── test_par_stl.cpp      # parallel_for_par — std::execution::par (step5+)
 ├── benchmarks/               # Бенчмарки (Google Benchmark)
 │   ├── CMakeLists.txt
 │   └── benchmark.cpp         # Измеряет парсинг, агрегацию, чтение, полный pipeline
@@ -144,7 +145,7 @@ Throughput:       137 MB/s
 | `step2-thread-manual` | `std::thread` + `std::mutex` для агрегации | **9.95 сек** (16 потоков, Windows) — ускорение **1.35×** vs step1 |
 | `step3-atomic-fixes` | `alignas(64)` thread-local слоты, merge без mutex после join; chunked reader (`readRawBuffer` + `getLineViews`) | **9.0 с** (Windows, 16 потоков) — bottleneck устранён ✅ |
 | `step4-threadpool` | Пул потоков, очередь задач-чанков | **7.97–8.47 с** (Windows, 16 потоков); на Linux пул уступает ручным потокам (6.49 vs 5.75 с) |
-| `step5-par-stl` | `std::for_each(std::execution::par, ...)` | Упрощение кода, сопоставимая производительность |
+| `step5-par-stl` | `std::for_each(std::execution::par, ...)` | **7.78 с** (Windows, предв.) — на уровне step3/step4, выигрыш в компактности кода |
 | `step6-coroutines-io` | Корутины C++20, ленивое чтение чанков | Совмещение I/O и обработки, демонстрация корутин |
 | `main` | Оптимальная комбинация всех техник | Цель: < 10 сек |
 
@@ -226,7 +227,19 @@ Baseline на 1 ГБ (7.1М строк, Windows, однопоток): **13.5 с�
 - **Остаточный bottleneck на всех платформах** — последовательный merge 16 локальных `LogStats`: `AtomicLocal` (7.17 с) и `Chunked` (6.22 с) используют одинаковый `readAllLines`/`readRawBuffer`, но платят за merge в главном потоке.
 
 ### Шаг 5 — `step5-par-stl`
-Заменяем ручное управление потоками на `std::for_each(std::execution::par, chunks.begin(), chunks.end(), process)`. Код становится компактнее. Требует Intel TBB как бэкенд (или встроенной реализации в MSVC). Сравниваем с шагом 4 по производительности.
+Ручное управление потоками заменено на параллельный алгоритм STL: `std::for_each(std::execution::par, chunks.begin(), chunks.end(), ...)` по вектору чанков. В `main.cpp` больше нет ни `ThreadPool`, ни `std::thread` — код обработки стал заметно компактнее.
+
+Особенности реализации:
+- `common/scheduler.h`: `parallel_for_par<Worker>(total, n_threads, worker)` — строит `vector<Chunk>` со статическим разбиением (как в `parallel_for_indexed`), затем `std::for_each(std::execution::par, ...)`; интерфейс совместим с `parallel_for_indexed` / `parallel_for_pool`
+- бэкенд PSTL — Intel TBB: CMake линкует `TBB::tbb` и определяет `HAVE_TBB` для `log_processor`, тестов и бенчмарка; если TBB не найден, `parallel_for_par` деградирует до `parallel_for_indexed` (`std::thread`), и сборка остаётся рабочей
+- `main.cpp`: `parallel_for_pool` заменён на `parallel_for_par`; `ThreadPool` из `main.cpp` убран (остаётся в `common/thread_pool.h` для шага 4 и тестов)
+- `tests/test_par_stl.cpp`: 7 тестов — par = sequential (4/1/8 потоков), пустой вход, 0 потоков, чанки не пересекаются и покрывают весь диапазон, подсчёт ошибок парсинга
+- `benchmarks/benchmark.cpp`: добавлен `BM_ProcessFileParStl`
+
+**Предварительный замер (1 ГБ, Windows, 16 потоков, одна сессия с Chunked и ThreadPool):**
+- `BM_ProcessFileParStl` = **7.78 с** — на уровне `BM_ProcessFileChunked` (7.63 с) и `BM_ProcessFileThreadPool` (7.84 с)
+- Эффект шага — **упрощение кода**, а не ускорение: накладные расходы планировщика TBB в пределах шума (~0.1–0.2 с)
+- Полные замеры по платформам (Windows / Linux / WSL) — после запуска `scripts/run_benchmarks.*`
 
 ### Шаг 6 — `step6-coroutines-io`
 Вводим **корутину-генератор** `Generator<Chunk>`, которая ленивo читает файл чанками и `co_yield`-ит их в цикл обработки. Это позволяет совместить I/O и парсинг: пока один поток парсит предыдущий чанк, корутина уже читает следующий. Демонстрирует применение `co_yield`, `promise_type`, `suspend_always`.

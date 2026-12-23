@@ -124,6 +124,15 @@ Sессионный результат (14.6 сек) завышен: бенчм�
 - **Остаточный bottleneck на всех платформах** — последовательный merge 16 локальных `LogStats` (7.1М ключей `unordered_map`) в главном потоке. Это видно по паре `AtomicLocal` (7.17 с) vs `Threaded` (5.75 с) на Linux: одинаковый `readAllLines`, но в `Threaded` merge выполняется внутри воркеров и перекрывается с парсингом, а в `AtomicLocal` — после `join`.
 - Разница `BM_ParseLine` Windows (498 нс) vs Linux (206 нс) — ~2.4×, это цена MinGW `std::from_chars`/libstdc++ на Windows; на итоговый pipeline влияет слабее, т.к. доминируют I/O и merge.
 
+### BM_ProcessFileParStl — step5 (предварительно, Windows, 2026-12-23)
+
+`std::for_each(std::execution::par, ...)` по вектору чанков (бэкенд Intel TBB); схема слотов `alignas(64)` и chunked reader те же, что в step4. В `main.cpp` ручное управление потоками убрано полностью.
+
+Предварительный замер в одной сессии с `Chunked` и `ThreadPool` (1 ГБ, Windows, 16 потоков):
+- `BM_ProcessFileParStl` = **7.78 с** против `BM_ProcessFileChunked` 7.63 с и `BM_ProcessFileThreadPool` 7.84 с
+- Производительность на уровне step3/step4; выигрыш шага — компактность кода, а не скорость (накладные расходы планировщика TBB в пределах шума)
+- Полные замеры Windows / Linux / WSL — после запуска `scripts/run_benchmarks.*`
+
 ### BM_Accumulate — ~0.5 µs/запись
 
 `unordered_map` по IP и URL — узкое место при параллельной агрегации.  
@@ -153,4 +162,5 @@ Sессионный результат (14.6 сек) завышен: бенчм�
 | step2-thread-manual | `std::thread` + mutex merge, 16 потоков | **9.95 сек** |
 | step3-atomic-fixes | thread-local слоты + `alignas(64)` + chunked reader | **9.0 с** (Windows) / **7.62 с** (Linux ext4) ✅ |
 | step4-threadpool | `ThreadPool` + `parallel_for_pool`, те же слоты и chunked reader | **7.97–8.47 с** (Windows) / **6.49–6.53 с** (Linux ext4) / 9.08–9.26 с (WSL2 ext4) |
-| step5+ | par STL / корутины | — (не реализовано) |
+| step5-par-stl | `std::for_each(std::execution::par, ...)` (бэкенд TBB) | **7.78 с** (Windows, предв.; на уровне step3/step4) |
+| step6+ | корутины C++20 | — (не реализовано) |
