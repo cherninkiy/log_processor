@@ -97,6 +97,15 @@ Sессионный результат (14.6 сек) завышен: бенчм�
 
 **Linux native ext4** (`~/access.log`): `BM_ReadFileRaw` = **0.50 с** ✅, `BM_ProcessFileChunked` = **8.74 с**. На быстром ext4 `BM_ProcessFileThreaded` (7.62 с) **опережает** `BM_ProcessFileChunked` (8.74 с): overhead разбивки буфера на `string_view` ощутим при отсутствии I/O-задержки. Chunked reader максимально эффективен при медленном I/O (WSL interop, HDD, сетевая ФС).
 
+### BM_ProcessFileThreadPool — **8.72 с** (step4, Windows, 16 потоков)
+
+Пул потоков вместо создания `std::thread` под каждый чанк:
+- потоки создаются один раз и переиспользуются, задачи-чанки ставятся в очередь (`std::queue` + `condition_variable`);
+- `active_tasks_` инкрементируется под `queue_mutex_` до публикации задачи, декрементируется тоже под локом — `wait_all()` не может ни зависнуть (underflow `size_t`), ни потерять пробуждение;
+- результат **8.72 с** (после фикса гонки — **8.74 с**) — немного быстрее `BM_ProcessFileChunked` (8.99 с) и `BM_ProcessFileThreaded` (9.95 с).
+
+Linux-замер для step4 отсутствует: `BM_ProcessFileChunked` на нативном ext4 даёт 8.74 с, от пула ожидается сопоставимый результат.
+
 ### BM_Accumulate — ~0.5 µs/запись
 
 `unordered_map` по IP и URL — узкое место при параллельной агрегации.  
@@ -112,7 +121,7 @@ Sессионный результат (14.6 сек) завышен: бенчм�
 | Последовательное чтение в `vector<string>` (~7М аллокаций) | ~3.4 с (Windows) / ~26.5 с (WSL `/mnt/`) | **step3** (`readRawBuffer` + `getLineViews`) ✅ |
 | Merge `unordered_map` под мьютексом | lock contention при финальном merge (step2) | step3: thread-local + merge после join |
 | False sharing в per-thread структурах | cache line bouncing при прямой записи в сос. слоты | step3: `alignas(64) ThreadSlot` |
-| `std::thread` создаётся на каждый файл | малые накладные расходы, latency запуска | step4: постоянный thread pool |
+| `std::thread` создаётся на каждый файл | малые накладные расходы, latency запуска | step4: постоянный thread pool ✅ (8.72 с) |
 
 ---
 
@@ -124,4 +133,5 @@ Sессионный результат (14.6 сек) завышен: бенчм�
 | step1-sequential | ручной парсер, 1 поток | **13.5 сек** |
 | step2-thread-manual | `std::thread` + mutex merge, 16 потоков | **9.95 сек** |
 | step3-atomic-fixes | thread-local слоты + `alignas(64)` + chunked reader | **9.0 с** (Windows) / **7.62 с** (Linux ext4) ✅ |
-| step4+ | thread pool / par STL / корутины | — (ожидается < 5 сек) |
+| step4-threadpool | `ThreadPool` + `parallel_for_pool`, те же слоты и chunked reader | **8.72 с** (Windows) ✅ |
+| step5+ | par STL / корутины | — (не реализовано) |

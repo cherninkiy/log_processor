@@ -7,6 +7,7 @@
 #include <future>
 #include <mutex>
 #include <queue>
+#include <stdexcept>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -27,6 +28,9 @@ public:
     explicit ThreadPool(size_t n_threads)
         : stop_{false}, active_tasks_{0}
     {
+        if (n_threads == 0) {
+            throw std::invalid_argument("ThreadPool requires at least one worker thread");
+        }
         workers_.reserve(n_threads);
         for (size_t i = 0; i < n_threads; ++i) {
             workers_.emplace_back([this] {
@@ -43,8 +47,16 @@ public:
                         tasks_.pop();
                     }
                     task();
-                    active_tasks_.fetch_sub(1, std::memory_order_release);
-                    cv_all_.notify_one();
+                    // Декремент выполняется под queue_mutex_: wait_all() проверяет
+                    // предикат под тем же мьютексом, поэтому потерянного пробуждения
+                    // (notify между проверкой предиката и засыпанием) не возникает.
+                    // Без лока рабочий поток мог бы выполнить задачу и декрементировать
+                    // active_tasks_ раньше, чем поток-продюсер его инкрементировал.
+                    {
+                        std::lock_guard<std::mutex> lock(queue_mutex_);
+                        active_tasks_.fetch_sub(1, std::memory_order_release);
+                    }
+                    cv_all_.notify_all();
                 }
             });
         }
@@ -81,9 +93,11 @@ public:
             std::lock_guard<std::mutex> lock(queue_mutex_);
             if (stop_)
                 throw std::runtime_error("enqueue on stopped ThreadPool");
+            // Счётчик увеличивается под локом до публикации задачи:
+            // воркер не сможет взять задачу и декрементировать счётчик раньше инкремента.
+            active_tasks_.fetch_add(1, std::memory_order_release);
             tasks_.emplace([task]() { (*task)(); });
         }
-        active_tasks_.fetch_add(1, std::memory_order_release);
         cv_.notify_one();
         return result;
     }
@@ -96,9 +110,10 @@ public:
             std::lock_guard<std::mutex> lock(queue_mutex_);
             if (stop_)
                 throw std::runtime_error("enqueue_detach on stopped ThreadPool");
+            // См. комментарий в enqueue: инкремент до публикации задачи.
+            active_tasks_.fetch_add(1, std::memory_order_release);
             tasks_.emplace(std::forward<F>(f));
         }
-        active_tasks_.fetch_add(1, std::memory_order_release);
         cv_.notify_one();
     }
 

@@ -143,7 +143,7 @@ Throughput:       137 MB/s
 | `step1-sequential` | Последовательное чтение, ручной парсинг (`string_view` + `from_chars`) | Baseline: **13.5 сек** на 1 ГБ (Windows, однопоток) |
 | `step2-thread-manual` | `std::thread` + `std::mutex` для агрегации | **9.95 сек** (16 потоков, Windows) — ускорение **1.35×** vs step1 |
 | `step3-atomic-fixes` | `alignas(64)` thread-local слоты, merge без mutex после join; chunked reader (`readRawBuffer` + `getLineViews`) | **9.0 с** (Windows, 16 потоков) — bottleneck устранён ✅ |
-| `step4-threadpool` | Пул потоков, очередь задач-чанков | Снижение накладных расходов, стабильная загрузка CPU |
+| `step4-threadpool` | Пул потоков, очередь задач-чанков | **8.72 с** (Windows, 16 потоков) — быстрее step3-chunked (8.99 с) |
 | `step5-par-stl` | `std::for_each(std::execution::par, ...)` | Упрощение кода, сопоставимая производительность |
 | `step6-coroutines-io` | Корутины C++20, ленивое чтение чанков | Совмещение I/O и обработки, демонстрация корутин |
 | `main` | Оптимальная комбинация всех техник | Цель: < 10 сек |
@@ -197,9 +197,18 @@ Baseline на 1 ГБ (7.1М строк, Windows, однопоток): **13.5 с�
 Особенности реализации:
 - `common/thread_pool.h`: класс `ThreadPool` — header-only, постоянные рабочие потоки, шаблонный `enqueue()` с `std::future`, `enqueue_detach()` для void-задач, `wait_all()` через condition_variable + атомарный счётчик активных задач
 - `common/scheduler.h`: добавлен `parallel_for_pool<Worker>(pool, total, n_threads, worker)` — статическое разбиение через ThreadPool, интерфейс совместим с `parallel_for_indexed`
-- `main.cpp`: `parallel_for_indexed` заменён на `parallel_for_pool`, `ThreadPool` создаётся один раз на время обработки
-- `tests/test_threadpool.cpp`: 7 тестов — базовое выполнение, 1 поток, повторный enqueue, future-возврат, parallel_for_pool vs sequential (4/1/8 потоков)
+- `main.cpp`: `parallel_for_indexed` заменён на `parallel_for_pool`, `ThreadPool` создаётся один раз на время обработки; число потоков валидируется (0 или нечисловое значение → ошибка)
+- `ThreadPool(0)` бросает `std::invalid_argument`
+- `tests/test_threadpool.cpp`: 14 тестов — базовое выполнение, 1 поток, повторный enqueue, future-возврат, parallel_for_pool vs sequential (4/1/8 потоков), валидация 0 потоков, `wait_all` без задач, стресс-тесты (5000 задач × 5 раундов, смешанный `enqueue`/`enqueue_detach`, несколько потоков-продюсеров), `enqueue` после `stop()` бросает исключение, `stop()` дожидается уже поставленных задач
 - `benchmarks/benchmark.cpp`: добавлен `BM_ProcessFileThreadPool`
+- CI (`.github/workflows/ci.yml`): добавлен job `tsan` — Ubuntu, Debug + `-DUSE_TSAN=ON`, прогон всех тестов под ThreadSanitizer
+
+**Исправленная гонка (фикс step4).** В ранней версии `active_tasks_` инкрементировался *после* публикации задачи в очередь и вне мьютекса: воркер мог успеть взять задачу, выполнить её и декрементировать счётчик раньше инкремента → `size_t` уходил в `SIZE_MAX`, и `wait_all()` зависал. Теперь инкремент выполняется под `queue_mutex_` до `emplace` задачи, декремент — тоже под `queue_mutex_`, а `wait_all()` проверяет предикат под тем же мьютексом, что исключает потерянное пробуждение (`cv_all_.notify_all()`).
+
+**Результаты (1 ГБ, 7.1М строк, Windows, 16 потоков):**
+- `BM_ProcessFileThreadPool` = **8.72 с** (после фикса гонки — **8.74 с**, регрессии нет)
+- Чуть быстрее `BM_ProcessFileChunked` (8.99 с) и `BM_ProcessFileThreaded` (9.95 с)
+- Linux-замер для step4 пока не снят (нет WSL-окружения на рабочей машине)
 
 ### Шаг 5 — `step5-par-stl`
 Заменяем ручное управление потоками на `std::for_each(std::execution::par, chunks.begin(), chunks.end(), process)`. Код становится компактнее. Требует Intel TBB как бэкенд (или встроенной реализации в MSVC). Сравниваем с шагом 4 по производительности.

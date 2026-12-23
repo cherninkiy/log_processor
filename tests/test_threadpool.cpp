@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <numeric>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -167,4 +168,120 @@ TEST(ThreadPoolTest, ManyThreadsCorrectness) {
     EXPECT_EQ(par.total_lines,  seq.total_lines);
     EXPECT_EQ(par.parsed_ok,    seq.parsed_ok);
     EXPECT_EQ(par.parse_errors, seq.parse_errors);
+}
+
+// ----- Тест 8: пул с 0 потоков недопустим -----
+
+TEST(ThreadPoolTest, ZeroThreadsThrows) {
+    EXPECT_THROW(ThreadPool pool(0), std::invalid_argument);
+}
+
+// ----- Тест 9: wait_all без задач возвращается сразу -----
+
+TEST(ThreadPoolTest, WaitAllWithoutTasksReturns) {
+    ThreadPool pool(2);
+    EXPECT_NO_THROW(pool.wait_all());
+}
+
+// ----- Тест 10: стресс — массовый enqueue + wait_all (регрессия гонки счётчика) -----
+// Инкремент active_tasks_ обязан выполняться до публикации задачи в очередь.
+// При старом порядке (push -> unlock -> fetch_add) воркер мог выполнить задачу
+// и декрементировать счётчик раньше инкремента, size_t уходил в SIZE_MAX,
+// и wait_all() зависал навсегда.
+
+TEST(ThreadPoolTest, BurstEnqueueDetachDoesNotHang) {
+    constexpr size_t kRounds = 5;
+    constexpr size_t kTasksPerRound = 5000;
+
+    ThreadPool pool(8);
+    for (size_t round = 0; round < kRounds; ++round) {
+        std::atomic<size_t> counter{0};
+        for (size_t i = 0; i < kTasksPerRound; ++i) {
+            pool.enqueue_detach([&counter] {
+                counter.fetch_add(1, std::memory_order_relaxed);
+            });
+        }
+        pool.wait_all();
+        ASSERT_EQ(counter.load(), kTasksPerRound) << "round " << round;
+    }
+}
+
+// ----- Тест 11: стресс — смешанные enqueue (future) и enqueue_detach -----
+
+TEST(ThreadPoolTest, BurstMixedEnqueueReturnsValues) {
+    constexpr size_t kTasks = 1000;
+
+    ThreadPool pool(8);
+    std::atomic<size_t> detached{0};
+    std::vector<std::future<size_t>> futures;
+    futures.reserve(kTasks);
+
+    for (size_t i = 0; i < kTasks; ++i) {
+        futures.push_back(pool.enqueue([i] { return i * 2; }));
+        pool.enqueue_detach([&detached] {
+            detached.fetch_add(1, std::memory_order_relaxed);
+        });
+    }
+    pool.wait_all();
+
+    ASSERT_EQ(detached.load(), kTasks);
+    for (size_t i = 0; i < kTasks; ++i) {
+        EXPECT_EQ(futures[i].get(), i * 2);
+    }
+}
+
+// ----- Тест 12: несколько потоков-продюсеров наполняют пул -----
+
+TEST(ThreadPoolTest, ConcurrentProducers) {
+    constexpr size_t kProducers = 4;
+    constexpr size_t kTasksPerProducer = 1000;
+    constexpr size_t kTotal = kProducers * kTasksPerProducer;
+
+    ThreadPool pool(4);
+    std::atomic<size_t> counter{0};
+    std::vector<std::thread> producers;
+    producers.reserve(kProducers);
+
+    for (size_t p = 0; p < kProducers; ++p) {
+        producers.emplace_back([&] {
+            for (size_t i = 0; i < kTasksPerProducer; ++i) {
+                pool.enqueue_detach([&counter] {
+                    counter.fetch_add(1, std::memory_order_relaxed);
+                });
+            }
+        });
+    }
+    for (auto& th : producers) th.join();
+    pool.wait_all();
+
+    EXPECT_EQ(counter.load(), kTotal);
+}
+
+// ----- Тест 13: enqueue после stop() бросает исключение -----
+
+TEST(ThreadPoolTest, EnqueueAfterStopThrows) {
+    ThreadPool pool(2);
+    pool.stop();
+
+    EXPECT_THROW(pool.enqueue_detach([] {}), std::runtime_error);
+    EXPECT_THROW((void)pool.enqueue([] { return 0; }), std::runtime_error);
+}
+
+// ----- Тест 14: stop() дожидается уже поставленных задач -----
+
+TEST(ThreadPoolTest, StopWaitsForPendingTasks) {
+    constexpr size_t kTasks = 200;
+
+    std::atomic<size_t> counter{0};
+    {
+        ThreadPool pool(2);
+        for (size_t i = 0; i < kTasks; ++i) {
+            pool.enqueue_detach([&counter] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                counter.fetch_add(1, std::memory_order_relaxed);
+            });
+        }
+        pool.stop();  // должен вернуться только после выполнения всех задач
+    }
+    EXPECT_EQ(counter.load(), kTasks);
 }

@@ -49,3 +49,23 @@ jobs:
     - name: Test
       working-directory: ${{ env.WORKSPACE }}/build
       run: ctest --output-on-failure
+
+  tsan:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Configure CMake (Debug + ThreadSanitizer)
+      run: cmake -S . -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Debug -DUSE_TSAN=ON -DBUILD_TESTS=ON -DBUILD_BENCHMARKS=OFF
+
+    - name: Build
+      run: cmake --build build --config Debug -j 2
+
+    - name: Test under ThreadSanitizer
+      working-directory: build
+      env:
+        TSAN_OPTIONS: "halt_on_error=1 second_deadlock_stack=1"
+      # setarch -R отключает ASLR: в контейнерах GitHub Actions это устраняет
+      # ложные падения TSan на адресном пространстве (FATAL: ThreadSanitizer: unexpected memory mapping)
+      run: setarch $(uname -m) -R ctest --output-on-failure

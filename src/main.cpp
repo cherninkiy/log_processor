@@ -1,3 +1,4 @@
+#include <exception>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -25,9 +26,25 @@ int main(int argc, char* argv[]) {
     }
 
     const std::string filename = argv[1];
-    const size_t n_threads = (argc >= 3)
-        ? static_cast<size_t>(std::stoul(argv[2]))
-        : static_cast<size_t>(std::thread::hardware_concurrency());
+
+    // Число потоков: явный аргумент или hardware_concurrency(); 0 недопустим,
+    // т.к. ThreadPool требует хотя бы один рабочий поток.
+    size_t n_threads = 0;
+    if (argc >= 3) {
+        try {
+            n_threads = static_cast<size_t>(std::stoul(argv[2]));
+        } catch (const std::exception&) {
+            std::cerr << "Invalid thread count: " << argv[2] << "\n";
+            return 1;
+        }
+        if (n_threads == 0) {
+            std::cerr << "Thread count must be greater than 0\n";
+            return 1;
+        }
+    } else {
+        n_threads = static_cast<size_t>(std::thread::hardware_concurrency());
+        if (n_threads == 0) n_threads = 1;  // fallback, если ОС не сообщает число ядер
+    }
 
     Timer timer;
 
