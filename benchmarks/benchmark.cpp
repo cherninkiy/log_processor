@@ -2,6 +2,7 @@
 #include <iostream>
 #include <cstdlib>
 #include <fstream>
+#include <memory>
 #include <vector>
 #include <string>
 #include <string_view>
@@ -361,6 +362,55 @@ static void BM_ProcessFileParStl(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_ProcessFileParStl)->Iterations(1)->UseRealTime();
+
+// -----------------------------------------------------------------------------
+// Бенчмарк: корутинный ленивый ридер + пул потоков (step6)
+// readChunks()     — корутинный генератор Generator<LogChunk>: один read()
+//                    на чанк (16 МиБ), границы чанков проходят по '\n'
+// ThreadPool       — продюсер (этот поток) ставит чанк задачей, воркеры
+//                    парсят уже прочитанные чанки (I/O и CPU перекрываются)
+// ThreadSlot+alignas(64) — false sharing устранён
+// -----------------------------------------------------------------------------
+static void BM_ProcessFileCoroutines(benchmark::State& state) {
+    const size_t n_threads = static_cast<size_t>(std::thread::hardware_concurrency());
+
+    struct alignas(64) ThreadSlot { LogStats stats; };
+    ThreadPool pool(n_threads);
+
+    for (auto _ : state) {
+        LogReader reader(g_test_file);
+
+        std::vector<std::unique_ptr<ThreadSlot>> slots;
+        slots.reserve(256);
+
+        for (auto& chunk : reader.readChunks()) {
+            auto slot = std::make_unique<ThreadSlot>();
+            ThreadSlot* slot_ptr = slot.get();
+            slots.push_back(std::move(slot));
+
+            auto data = std::make_shared<std::vector<char>>(std::move(chunk.data));
+            pool.enqueue_detach([slot_ptr, data] {
+                const auto lines = LogReader::getLineViews(*data);
+                LogStats& local = slot_ptr->stats;
+                for (std::string_view line : lines) {
+                    local.total_lines++;
+                    if (auto entry = parse_log_line(line)) {
+                        local.parsed_ok++;
+                        accumulate(local, *entry);
+                    } else {
+                        local.parse_errors++;
+                    }
+                }
+            });
+        }
+        pool.wait_all();
+
+        LogStats global_stats;
+        for (auto& slot : slots) global_stats.merge(slot->stats);
+        benchmark::DoNotOptimize(global_stats);
+    }
+}
+BENCHMARK(BM_ProcessFileCoroutines)->Iterations(1)->UseRealTime();
 
 // Кастомный main: извлекает --test_file=<path> из argv до передачи оставшихся
 // аргументов в Google Benchmark. Это позволяет запускать бенчмарк как:

@@ -81,6 +81,7 @@ add_gtest(test_threading test_threading.cpp)
 add_gtest(test_atomics test_atomics.cpp)
 add_gtest(test_threadpool test_threadpool.cpp)
 add_gtest(test_par_stl test_par_stl.cpp)
+add_gtest(test_coroutines test_coroutines.cpp)
 
 # Если нужно больше тестов, добавляйте их так же
 # add_gtest(test_something test_something.cpp)

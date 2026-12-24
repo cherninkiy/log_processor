@@ -1,14 +1,16 @@
 #include <exception>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include <thread>
 
 #include "reader/reader.h"
 #include "parser/parser.h"
 #include "analyzer/analyzer.h"
-#include "common/scheduler.h"
 #include "common/stats.h"
+#include "common/thread_pool.h"
 #include "common/timer.h"
 
 // Слот для статистики одного потока, выровненный по границе кэш-линии (64 байта).
@@ -47,37 +49,50 @@ int main(int argc, char* argv[]) {
 
     Timer timer;
 
-    // Шаг 1: читаем весь файл одним блоком (один системный вызов read()),
-    // затем расщепляем на string_view без аллокации std::string на каждую строку.
-    // Это устраняет ~7 млн аллокаций при обработке 1 ГБ access.log.
+    // Шаг 1 (step6): ленивое чтение файла чанками через корутину.
+    // readChunks() — корутинный генератор: каждый co_yield отдаёт порцию
+    // полных строк и приостанавливает корутину до следующего возобновления,
+    // поэтому файл не загружается в память целиком.
     LogReader reader(filename);
-    auto buf = reader.readRawBuffer();
-    const auto lines = LogReader::getLineViews(buf);
-    const size_t total = lines.size();
 
-    // Шаг 2 (step5): параллельный парсинг через параллельный алгоритм STL —
-    // std::for_each(std::execution::par, ...) по чанкам (см. parallel_for_par).
-    // Ручное управление потоками/пулом больше не требуется.
-    // Каждый поток пишет в свой slot[tid] без мьютекса (shared-nothing).
-    std::vector<ThreadSlot> slots(n_threads);
-    parallel_for_par(total, n_threads, [&](size_t start, size_t end, size_t tid) {
-        LogStats& local = slots[tid].stats;
-        for (size_t i = start; i < end; ++i) {
-            local.total_lines++;
-            if (auto entry = parse_log_line(lines[i])) {
-                local.parsed_ok++;
-                accumulate(local, *entry);
-            } else {
-                local.parse_errors++;
+    // Шаг 2 (step6): совмещение I/O и обработки.
+    // Главный поток — продюсер: возобновляет генератор (один read() на чанк)
+    // и сразу ставит чанк задачей в ThreadPool. Воркеры парсят уже прочитанные
+    // чанки, пока продюсер читает следующий, — чтение и CPU идут перекрыто.
+    // Каждая задача пишет в собственный слот (shared-nothing, без мьютекса).
+    ThreadPool pool(n_threads);
+    std::vector<std::unique_ptr<ThreadSlot>> slots;
+    slots.reserve(256);
+
+    for (auto& chunk : reader.readChunks()) {
+        auto slot = std::make_unique<ThreadSlot>();
+        ThreadSlot* slot_ptr = slot.get();
+        slots.push_back(std::move(slot));
+
+        // Данные чанка передаются задаче через shared_ptr: буфер живёт, пока
+        // задача его не обработает, и освобождается сразу после разбора.
+        auto data = std::make_shared<std::vector<char>>(std::move(chunk.data));
+        pool.enqueue_detach([slot_ptr, data] {
+            const auto lines = LogReader::getLineViews(*data);
+            LogStats& local = slot_ptr->stats;
+            for (std::string_view line : lines) {
+                local.total_lines++;
+                if (auto entry = parse_log_line(line)) {
+                    local.parsed_ok++;
+                    accumulate(local, *entry);
+                } else {
+                    local.parse_errors++;
+                }
             }
-        }
-    });
+        });
+    }
+    pool.wait_all();
 
     // Шаг 3: слияние выполняется главным потоком после завершения всех задач.
     // N-1 операций merge без конкуренции вместо N последовательных lock+merge.
     LogStats global_stats;
     for (auto& slot : slots) {
-        global_stats.merge(slot.stats);
+        global_stats.merge(slot->stats);
     }
 
     double elapsed = timer.elapsed();

@@ -32,7 +32,7 @@ log_processor/
 ├── src/                      # Исходный код
 │   ├── main.cpp
 │   ├── reader/
-│   │   ├── reader.h
+│   │   ├── reader.h         # LogReader: readAllLines / readRawBuffer+getLineViews / readChunks (корутина, step6)
 │   │   └── reader.cpp
 │   ├── parser/
 │   │   ├── parser.h
@@ -45,6 +45,7 @@ log_processor/
 │       ├── stats.cpp
 │       ├── scheduler.h       # parallel_for / parallel_for_indexed / parallel_for_pool / parallel_for_par
 │       ├── thread_pool.h     # ThreadPool — постоянный пул потоков (step4+)
+│       ├── coroutine.h       # Generator<T> — ленивый корутинный генератор (step6+)
 │       ├── concurrent_stats.h # TBB concurrent_hash_map вариант (для сравнения)
 │       └── timer.h           # RAII-таймер
 ├── tests/                    # Модульные тесты (GTest)
@@ -56,7 +57,8 @@ log_processor/
 │   ├── test_threading.cpp    # Параллельная корректность (step2+)
 │   ├── test_atomics.cpp      # thread-local слоты, false sharing, merge (step3+)
 │   ├── test_threadpool.cpp   # ThreadPool и parallel_for_pool (step4+)
-│   └── test_par_stl.cpp      # parallel_for_par — std::execution::par (step5+)
+│   ├── test_par_stl.cpp      # parallel_for_par — std::execution::par (step5+)
+│   └── test_coroutines.cpp   # Generator<T> и readChunks — корутинный I/O (step6+)
 ├── benchmarks/               # Бенчмарки (Google Benchmark)
 │   ├── CMakeLists.txt
 │   └── benchmark.cpp         # Измеряет парсинг, агрегацию, чтение, полный pipeline
@@ -146,7 +148,7 @@ Throughput:       137 MB/s
 | `step3-atomic-fixes` | `alignas(64)` thread-local слоты, merge без mutex после join; chunked reader (`readRawBuffer` + `getLineViews`) | **9.0 с** (Windows, 16 потоков) — bottleneck устранён ✅ |
 | `step4-threadpool` | Пул потоков, очередь задач-чанков | **7.97–8.47 с** (Windows, 16 потоков); на Linux пул уступает ручным потокам (6.49 vs 5.75 с) |
 | `step5-par-stl` | `std::for_each(std::execution::par, ...)` | **8.06–8.16 с** (Windows) / 6.48–6.52 с (Linux) — на уровне step4, выигрыш в компактности кода |
-| `step6-coroutines-io` | Корутины C++20, ленивое чтение чанков | Совмещение I/O и обработки, демонстрация корутин |
+| `step6-coroutines-io` | Корутины C++20 (`Generator<LogChunk>`), ленивое чтение чанками, продюсер + `ThreadPool` | **~7.0 с** (Windows, 16 потоков, предварительный замер) — быстрее step4/step5 (~7.5–7.6 с) за счёт совмещения I/O и парсинга |
 | `main` | Оптимальная комбинация всех техник | Цель: < 10 сек |
 
 ### Шаг 1 — `step1-sequential`
@@ -257,7 +259,24 @@ Baseline на 1 ГБ (7.1М строк, Windows, однопоток): **13.5 с�
 - Повторяемость: Linux и Windows — разброс между прогонами < 1.5%; WSL — `ReadFile` 4.20 → 2.90 с (прогрев VHDX-кэша).
 
 ### Шаг 6 — `step6-coroutines-io`
-Вводим **корутину-генератор** `Generator<Chunk>`, которая ленивo читает файл чанками и `co_yield`-ит их в цикл обработки. Это позволяет совместить I/O и парсинг: пока один поток парсит предыдущий чанк, корутина уже читает следующий. Демонстрирует применение `co_yield`, `promise_type`, `suspend_always`.
+Корутинный **ленивый** ридер: файл больше не читается целиком в память (`readRawBuffer`), а отдаётся чанками через корутину C++20 `Generator<LogChunk>` (`co_yield` + `promise_type` + `suspend_always`). Продюсер (главный поток) возобновляет генератор — один `read()` на чанк 16 МиБ — и сразу ставит чанк задачей в `ThreadPool`; воркеры парсят уже прочитанные чанки, пока продюсер читает следующий. **I/O и CPU перекрываются.**
+
+Особенности реализации:
+- `common/coroutine.h`: `Generator<T>` — минимальный корутинный генератор: `promise_type` с `initial_suspend`/`final_suspend` = `std::suspend_always` (ленивый старт), `yield_value`, проброс исключений из тела корутины, input-итератор для range-for, `next()`/`value()` для ручного управления; move-only, при разрушении уничтожает coroutine frame
+- `reader/reader.h`, `reader/reader.cpp`: `LogReader::readChunks(chunk_size = 16 МиБ)` — корутина: читает блоки `ifstream::read()`, ищет последний `'\n'` в блоке (обратный проход — обычно ~170 байт) и `co_yield`-ит `LogChunk{data, number}` только из **полных строк**; хвост без `'\n'` переносится в следующий чанк (строка, разрезанная границей блока, склеивается; строка длиннее блока копится до `'\n'`); последняя строка без завершающего `'\n'` отдаётся отдельным чанком; файл открывается лениво — при первом возобновлении
+- `main.cpp`: цикл `for (auto& chunk : reader.readChunks())` — продюсер; слот на каждый чанк (`alignas(64)`, shared-nothing), данные чанка передаются задаче через `shared_ptr<vector<char>>` и освобождаются сразу после разбора; после цикла `pool.wait_all()` и последовательный merge слотов
+- `tests/test_coroutines.cpp`: 13 тестов — ленивость `Generator` (тело не исполняется до `begin()`), порядок значений, проброс исключений, пустой диапазон; `readChunks` = `readAllLines` при малом размере блока, границы чанков не рвут строки и нумеруются с 0, строка длиннее блока, файл без финального `'\n'`, пустой и отсутствующий файл, `chunk_size=0` → размер по умолчанию, CRLF; пайплайн «генератор + `ThreadPool`» даёт те же `LogStats`, что последовательный проход
+- `benchmarks/benchmark.cpp`: добавлен `BM_ProcessFileCoroutines`
+
+**Предварительный замер (Windows, g++ 15.2, 1 ГБ / 7.1М строк, 16 потоков, release, одна сессия):**
+
+| Benchmark | Время |
+|---|---:|
+| **BM_ProcessFileCoroutines (step6)** | **6.98 с** |
+| BM_ProcessFileThreadPool (step4) | 7.49 с |
+| BM_ProcessFileParStl (step5) | 7.62 с |
+
+Выводы (предварительно): продюсер-корутина + пул даёт ~7% выигрыша относительно step4/step5 в той же сессии — за счёт совмещения чтения и парсинга (раньше `readRawBuffer` читал весь гигабайт до старта обработки) и более мелкого разбиения (64 чанка по 16 МиБ вместо 16 статических), которое выравнивает нагрузку воркеров. Ограничение — merge 64 локальных `LogStats` в главном потоке остаётся последовательным.
 
 ### Финальная ветка — `final`
 Объединяет лучшие практики: корутина для I/O + пул потоков для парсинга + атомики/thread-local для агрегации. Полная проверка TSAN, генерация отчёта.
