@@ -92,6 +92,16 @@ else()
     message(STATUS "Intel TBB not found - using fallback implementations")
 endif()
 
+# TBB не инструментирован под ThreadSanitizer: его внутренности (start_for,
+# check_being_stolen и т.п.) дают ложные data race при TSAN-прогоне, и тесты
+# падают из-за TSAN_OPTIONS=halt_on_error. Под TSAN отключаем TBB —
+# parallel_for_par деградирует до parallel_for_indexed (std::thread),
+# который TSan инструментирует корректно.
+if(USE_TSAN AND TBB_FOUND)
+    message(STATUS "Intel TBB skipped: USE_TSAN=ON (TBB is not TSan-instrumented -> false positives)")
+    set(TBB_FOUND FALSE)
+endif()
+
 # Подключаем дочерние CMakeLists
 add_subdirectory(src)
 

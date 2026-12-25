@@ -56,6 +56,12 @@ function(add_gtest TEST_NAME TEST_SOURCE)
         target_compile_options(${TEST_NAME} PRIVATE ${SANITIZER_FLAGS})
         target_link_options(${TEST_NAME} PRIVATE ${SANITIZER_FLAGS})
     endif()
+
+    # Параллельные алгоритмы STL (step5) требуют бэкенд TBB
+    if(TBB_FOUND)
+        target_link_libraries(${TEST_NAME} PRIVATE TBB::tbb)
+        target_compile_definitions(${TEST_NAME} PRIVATE HAVE_TBB)
+    endif()
     
     target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/src)
     
@@ -71,6 +77,11 @@ add_gtest(test_parser test_parser.cpp)
 add_gtest(test_analyzer test_analyzer.cpp)
 add_gtest(test_reader test_reader.cpp)
 add_gtest(test_stats test_stats.cpp)
+add_gtest(test_threading test_threading.cpp)
+add_gtest(test_atomics test_atomics.cpp)
+add_gtest(test_threadpool test_threadpool.cpp)
+add_gtest(test_par_stl test_par_stl.cpp)
+add_gtest(test_coroutines test_coroutines.cpp)
 
 # Если нужно больше тестов, добавляйте их так же
 # add_gtest(test_something test_something.cpp)

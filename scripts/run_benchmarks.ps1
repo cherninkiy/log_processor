@@ -1,6 +1,7 @@
 #!/usr/bin/env pwsh
 param(
     [string]$TestFile = "",
+    [string]$BuildType = "release",
     [switch]$NoBuild
 )
 
@@ -19,7 +20,10 @@ if (-not $branch) {
     $branch = "unknown"
 }
 
-$timestamp = Get-Date -Format "yyyy-MM-dd_HH-mm-ss"
+$timestamp     = Get-Date -Format "yyyy-MM-dd_HH-mm-ss"
+$osTag         = "windows"
+$buildTypeLower = $BuildType.ToLower()
+$filename      = "${timestamp}_${osTag}_${buildTypeLower}"
 $outDir = "results\$branch"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
@@ -29,7 +33,7 @@ if ($TestFile) {
 } elseif ($env:TEST_LOG_FILE) {
     $testFile = $env:TEST_LOG_FILE
 } else {
-    $testFile = "data\sample.log"
+    $testFile = "data\access.log"
 }
 
 if (-not (Test-Path $testFile)) {
@@ -45,18 +49,27 @@ if (-not (Test-Path $benchmarkExe)) {
         exit 1
     }
     Write-Host "⚠️  Benchmark executable not found. Building..." -ForegroundColor Yellow
-    & .\build-windows.ps1 -Config Release -NoTests -NoBenchmarks
+    # ВАЖНО: бенчмарки обязательны (-NoBenchmarks отключил бы log_benchmark)
+    & .\build-windows.ps1 -Config Release -NoTests
     if ($LASTEXITCODE -ne 0) {
         Write-Host "❌ Build failed." -ForegroundColor Red
         exit $LASTEXITCODE
     }
 }
 
+# Грязное рабочее дерево: в info.txt попадёт HEAD, а замер будет сделан на незакоммиченном коде
+$dirty = git status --porcelain 2>$null
+if ($dirty) {
+    Write-Host "⚠️  Working tree is dirty: results will be attributed to HEAD ($(git rev-parse --short HEAD)), but measured on uncommitted changes." -ForegroundColor Yellow
+}
+
 # Сохраняем информацию о системе
-$infoFile = "$outDir\${timestamp}_info.txt"
+$infoFile = "$outDir\${filename}_info.txt"
 @"
 Branch: $branch
 Timestamp: $timestamp
+OS: $osTag
+Build type: $BuildType
 Test file: $testFile
 --- System ---
 OS: $([Environment]::OSVersion)
@@ -83,10 +96,10 @@ if ($commit) {
 }
 
 Write-Host "🚀 Running benchmarks..." -ForegroundColor Green
-$env:TEST_LOG_FILE = $testFile
 $benchmarkArgs = @(
+    "--test_file=$testFile",
     "--benchmark_format=json",
-    "--benchmark_out=$outDir\${timestamp}_benchmark.json"
+    "--benchmark_out=$outDir\${filename}_benchmark.json"
 )
 
 & $benchmarkExe $benchmarkArgs
@@ -95,5 +108,5 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-Write-Host "✅ Results saved to $outDir\${timestamp}_benchmark.json" -ForegroundColor Green
+Write-Host "✅ Results saved to $outDir\${filename}_benchmark.json" -ForegroundColor Green
 Write-Host "   System info saved to $infoFile" -ForegroundColor Green

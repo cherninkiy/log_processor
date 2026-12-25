@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/bash
 # build-linux.sh - Linux/WSL build script unified with Windows version
 
 set -e  # exit on error
